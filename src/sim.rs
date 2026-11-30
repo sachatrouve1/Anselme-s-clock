@@ -377,7 +377,7 @@ fn update_spring(s: &mut State, dt: f64) {
         if s.jam <= 0.0 {
             s.jam = 0.0;
         }
-    } else if s.rand() < s.wear * 0.003 * dt {
+    } else if s.rand() < s.wear * 0.001 * dt {
         s.jam = 6.0 + 14.0 * s.rand();
         s.jams += 1;
         // Les premiers grippages sont signalés ; ensuite, on s'y habitue.
