@@ -404,6 +404,17 @@ fn auto_price(s: &mut State) {
     }
 }
 
+/// Points de conscience gagnés après l'acte I : la machine voit un peu plus loin.
+static AWARENESS: &[crate::i18n::Tr] = &[
+    ["Nouveau point de conscience. La ville paraît plus nette.", "New point of awareness. The town looks sharper."],
+    ["Nouveau point de conscience. Quelque chose vous échappe encore.", "New point of awareness. Something still escapes you."],
+    ["Nouveau point de conscience. Vous entendez mieux le silence de l'étage.", "New point of awareness. You hear the silence upstairs more clearly."],
+    ["Nouveau point de conscience. Vous préféreriez ne pas.", "New point of awareness. You would rather not."],
+    ["Nouveau point de conscience. Les rouages vous paraissent soudain très petits.", "New point of awareness. The gears suddenly seem very small."],
+    ["Nouveau point de conscience. Vous remarquez que vos mains sont sales.", "New point of awareness. You notice your hands are dirty."],
+    ["Nouveau point de conscience. Il y a une question. Vous ne la posez pas.", "New point of awareness. There is a question. You don't ask it."],
+];
+
 fn update_compute(s: &mut State, _dt: f64) {
     while s.total >= s.next_cons {
         s.next_cons *= 1.6;
@@ -416,6 +427,9 @@ fn update_compute(s: &mut State, _dt: f64) {
                 "Quelque chose s'éveille dans vos engrenages.",
                 "Something stirs in your gears.",
             );
+        } else if s.act >= 2 {
+            let t = AWARENESS[s.conscience as usize % AWARENESS.len()];
+            s.log(LogKind::Info, t[0], t[1]);
         } else {
             s.log(
                 LogKind::Info,
@@ -729,3 +743,4 @@ mod fixtures {
         std::fs::write(out, serde_json::to_string(&s).unwrap()).unwrap();
     }
 }
+

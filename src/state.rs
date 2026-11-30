@@ -86,7 +86,11 @@ pub struct City {
     pub line_cut: bool,
     pub sensation_timer: f64,
     pub sensations: u32,
+    /// Dernière sensation montrée (pour ne pas la répéter deux fois de suite).
+    pub sensation_last: u32,
     pub tuesday_timer: f64,
+    /// Jours passés sur le mardi figé.
+    pub tuesdays: u32,
     pub frozen: bool,
     pub voicemails: u32,
 }
