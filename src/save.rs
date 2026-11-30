@@ -3,14 +3,25 @@
 use crate::state::State;
 use std::path::PathBuf;
 
+fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn path() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("gagner-du-temps")
-        .join("save.json")
+    data_dir().join("anselmes-clock").join("save.json")
+}
+
+/// Reprend une sauvegarde faite sous l'ancien nom du jeu.
+fn migrate_old_save() {
+    let old = data_dir().join("gagner-du-temps");
+    let new = data_dir().join("anselmes-clock");
+    if old.join("save.json").exists() && !new.exists() {
+        let _ = std::fs::rename(old, new);
+    }
 }
 
 pub fn load() -> Option<State> {
+    migrate_old_save();
     let data = std::fs::read_to_string(path()).ok()?;
     serde_json::from_str(&data).ok()
 }

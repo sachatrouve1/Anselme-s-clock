@@ -1,11 +1,11 @@
 [package]
-name = "gagner-du-temps"
+name = "anselmes-clock"
 version = "0.1.0"
 edition = "2024"
 description = "Un jeu incrémental en terminal / An incremental terminal game"
 
 [[bin]]
-name = "gagner-du-temps"
+name = "anselmes-clock"
 path = "src/main.rs"
 
 [dependencies]
@@ -13,6 +13,7 @@ ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [profile.release]
 opt-level = 3

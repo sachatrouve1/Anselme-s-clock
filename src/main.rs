@@ -1,8 +1,11 @@
+mod after;
+mod city;
 mod content;
 mod i18n;
 mod save;
 mod sim;
 mod state;
+mod time;
 mod ui;
 
 use i18n::Lang;
@@ -11,19 +14,43 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use state::State;
 use std::time::{Duration, Instant};
 
-#[derive(PartialEq, Clone, Copy)]
-enum Screen {
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Screen {
     Language,
     Notice,
     Title,
+    /// Le jeu lui-même (actes I à V).
     Game,
+    /// 4 h 16. `None` : le choix ; `Some(i)` : le résultat du choix i.
+    Loop(Option<usize>),
+    /// « Rester auprès d'elle », page par page.
+    Stay(usize),
+    /// Lise, à l'hôpital. Le nombre de rappels déjà tentés.
+    Interlude(usize),
+    InterludeEnd,
+    Ending(usize),
+    Finished,
+}
+
+/// Ce que l'interface a besoin de savoir en plus de l'état sauvegardé.
+pub struct View {
+    pub screen: Screen,
+    /// Onglet affiché aux actes II et III : 0 atelier, 1 ville, 2 temps.
+    pub tab: usize,
+    pub blink: bool,
+}
+
+enum Exit {
+    Quit,
+    /// Le ressort a cédé.
+    Crash,
 }
 
 const AUTOSAVE_EVERY: f64 = 30.0;
 
 fn usage() -> ! {
     println!(
-        "gagner-du-temps [--lang fr|en] [--reset]\n\n\
+        "anselmes-clock [--lang fr|en] [--reset]\n\n\
          --lang fr|en   choisir la langue / choose the language\n\
          --reset        effacer la sauvegarde / delete the save file"
     );
@@ -53,38 +80,57 @@ fn main() -> std::io::Result<()> {
     }
 
     let mut state = save::load().unwrap_or_default();
+    state.migrate();
     if let Some(l) = lang_arg {
         state.lang = l;
     }
-    let screen = if state.intro_done {
+    let screen = initial_screen(&state, lang_arg.is_some());
+
+    let mut terminal = ratatui::init();
+    let mut view = View { screen, tab: 0, blink: false };
+    let result = run(&mut terminal, &mut state, &mut view);
+    ratatui::restore();
+    save::store(&state)?;
+    match result? {
+        Exit::Quit => Ok(()),
+        Exit::Crash => {
+            // Un vrai faux plantage : on quitte comme un programme qui panique.
+            eprint!("{}", time::fake_panic(state.lang));
+            std::process::exit(101);
+        }
+    }
+}
+
+fn initial_screen(s: &State, lang_given: bool) -> Screen {
+    if s.after.finished {
+        Screen::Finished
+    } else if s.act == 4 && !s.after.interlude_done {
+        Screen::Interlude(0)
+    } else if s.act == 3 && s.tm.reached {
+        Screen::Loop(None)
+    } else if s.intro_done {
         Screen::Game
-    } else if lang_arg.is_some() {
+    } else if lang_given {
         Screen::Notice
     } else {
         Screen::Language
-    };
-
-    let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut state, screen);
-    ratatui::restore();
-    save::store(&state)?;
-    result
+    }
 }
 
-fn run(terminal: &mut DefaultTerminal, s: &mut State, mut screen: Screen) -> std::io::Result<()> {
+/// Une transition d'acte attend-elle d'être lue ?
+fn overlay_pending(s: &State) -> bool {
+    (s.act == 2 || s.act == 3) && s.act_seen < s.act
+}
+
+fn run(terminal: &mut DefaultTerminal, s: &mut State, v: &mut View) -> std::io::Result<Exit> {
     let tick = Duration::from_secs_f64(sim::DT);
     let mut last_tick = Instant::now();
     let mut since_save = 0.0;
     let started = Instant::now();
 
     loop {
-        let blink = (started.elapsed().as_millis() / 500) % 2 == 0;
-        terminal.draw(|f| match screen {
-            Screen::Language => ui::draw_lang_select(f),
-            Screen::Notice => ui::draw_notice(f, s.lang),
-            Screen::Title => ui::draw_title(f, s.lang),
-            Screen::Game => ui::draw_game(f, s, blink),
-        })?;
+        v.blink = (started.elapsed().as_millis() / 500) % 2 == 0;
+        terminal.draw(|f| ui::draw(f, s, v))?;
 
         let timeout = tick.saturating_sub(last_tick.elapsed());
         if event::poll(timeout)? {
@@ -93,49 +139,21 @@ fn run(terminal: &mut DefaultTerminal, s: &mut State, mut screen: Screen) -> std
                     continue;
                 }
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    return Ok(());
+                    return Ok(Exit::Quit);
                 }
                 if key.code == KeyCode::F(2) {
                     s.lang = s.lang.toggle();
                     continue;
                 }
-                match screen {
-                    Screen::Language => match key.code {
-                        KeyCode::Char('1') | KeyCode::Char('f') => {
-                            s.lang = Lang::Fr;
-                            screen = Screen::Notice;
-                        }
-                        KeyCode::Char('2') | KeyCode::Char('e') => {
-                            s.lang = Lang::En;
-                            screen = Screen::Notice;
-                        }
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                        _ => {}
-                    },
-                    Screen::Notice => match key.code {
-                        KeyCode::Enter | KeyCode::Char(' ') => screen = Screen::Title,
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                        _ => {}
-                    },
-                    Screen::Title => match key.code {
-                        KeyCode::Enter | KeyCode::Char(' ') => {
-                            s.intro_done = true;
-                            screen = Screen::Game;
-                        }
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                        _ => {}
-                    },
-                    Screen::Game => {
-                        if handle_game_key(s, key.code) {
-                            return Ok(());
-                        }
-                    }
+                if let Some(exit) = handle_key(s, v, key.code) {
+                    return Ok(exit);
                 }
             }
         }
 
         // Simulation à pas fixe, avec rattrapage limité.
-        if screen == Screen::Game && !(s.act >= 2 && !s.act_end_seen) {
+        let running = v.screen == Screen::Game && !overlay_pending(s) && !s.after.finished;
+        if running {
             let mut steps = 0;
             while last_tick.elapsed() >= tick && steps < 50 {
                 sim::tick(s);
@@ -145,6 +163,10 @@ fn run(terminal: &mut DefaultTerminal, s: &mut State, mut screen: Screen) -> std
             }
             if steps == 50 {
                 last_tick = Instant::now();
+            }
+            if s.act == 3 && s.tm.reached {
+                v.screen = Screen::Loop(None);
+                let _ = save::store(s);
             }
             if since_save >= AUTOSAVE_EVERY {
                 since_save = 0.0;
@@ -156,17 +178,200 @@ fn run(terminal: &mut DefaultTerminal, s: &mut State, mut screen: Screen) -> std
     }
 }
 
-/// Retourne `true` pour quitter.
-fn handle_game_key(s: &mut State, code: KeyCode) -> bool {
-    if s.act >= 2 && !s.act_end_seen {
-        match code {
-            KeyCode::Enter => s.act_end_seen = true,
-            KeyCode::Char('q') | KeyCode::Esc => return true,
-            _ => {}
-        }
-        return false;
+fn is_quit(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Char('q') | KeyCode::Esc)
+}
+
+fn is_next(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Enter | KeyCode::Char(' '))
+}
+
+/// Chiffres de la rangée du haut, y compris en AZERTY sans majuscule.
+/// (« - » et « ( » restent réservés au prix et à la réserve.)
+fn digit(c: char) -> Option<u8> {
+    match c {
+        '0'..='9' => Some(c as u8 - b'0'),
+        '&' => Some(1),
+        'é' => Some(2),
+        '"' => Some(3),
+        '\'' => Some(4),
+        'è' => Some(7),
+        '_' => Some(8),
+        'ç' => Some(9),
+        'à' => Some(0),
+        _ => None,
     }
+}
+
+fn handle_key(s: &mut State, v: &mut View, code: KeyCode) -> Option<Exit> {
+    match v.screen {
+        Screen::Language => match code {
+            KeyCode::Char('1') | KeyCode::Char('&') | KeyCode::Char('f') => {
+                s.lang = Lang::Fr;
+                v.screen = Screen::Notice;
+            }
+            KeyCode::Char('2') | KeyCode::Char('é') | KeyCode::Char('e') => {
+                s.lang = Lang::En;
+                v.screen = Screen::Notice;
+            }
+            c if is_quit(c) => return Some(Exit::Quit),
+            _ => {}
+        },
+        Screen::Notice => match code {
+            c if is_next(c) => v.screen = Screen::Title,
+            c if is_quit(c) => return Some(Exit::Quit),
+            _ => {}
+        },
+        Screen::Title => match code {
+            c if is_next(c) => {
+                s.intro_done = true;
+                v.screen = Screen::Game;
+            }
+            c if is_quit(c) => return Some(Exit::Quit),
+            _ => {}
+        },
+        Screen::Game => return game_key(s, v, code),
+        Screen::Loop(None) => {
+            if let KeyCode::Char(c) = code {
+                if let Some(d) = digit(c) {
+                    let d = d as usize;
+                    if (1..=4).contains(&d) {
+                        let i = d - 1;
+                        if !s.tm.tried.contains(&(i as u8)) {
+                            s.tm.tried.push(i as u8);
+                        }
+                        v.screen = Screen::Loop(Some(i));
+                    } else if d == 5 && stay_available(s) {
+                        v.screen = Screen::Stay(0);
+                    }
+                }
+            }
+            if is_quit(code) {
+                return Some(Exit::Quit);
+            }
+        }
+        Screen::Loop(Some(_)) => {
+            if is_next(code) {
+                s.tm.loops += 1;
+                v.screen = Screen::Loop(None);
+            } else if is_quit(code) {
+                return Some(Exit::Quit);
+            }
+        }
+        Screen::Stay(page) => {
+            if is_next(code) {
+                if page + 1 < time::STAY.len() {
+                    v.screen = Screen::Stay(page + 1);
+                } else {
+                    // Le ressort cède. On sauvegarde l'acte IV avant de « planter ».
+                    after::enter4(s);
+                    s.after.interlude_done = false;
+                    return Some(Exit::Crash);
+                }
+            }
+        }
+        Screen::Interlude(tries) => match code {
+            KeyCode::Char('r') => v.screen = Screen::Interlude(tries + 1),
+            c if is_next(c) && tries >= 3 => v.screen = Screen::InterludeEnd,
+            c if is_quit(c) => return Some(Exit::Quit),
+            _ => {}
+        },
+        Screen::InterludeEnd => {
+            if is_next(code) {
+                s.after.interlude_done = true;
+                v.screen = Screen::Game;
+            } else if is_quit(code) {
+                return Some(Exit::Quit);
+            }
+        }
+        Screen::Ending(page) => {
+            if is_next(code) {
+                let n = after::ending_pages(s).len();
+                if page + 1 < n {
+                    v.screen = Screen::Ending(page + 1);
+                } else {
+                    s.after.finished = true;
+                    s.after.ended_at = Some(s.time);
+                    let _ = save::store(s);
+                    v.screen = Screen::Finished;
+                }
+            }
+        }
+        Screen::Finished => {
+            if is_quit(code) || code == KeyCode::Enter {
+                return Some(Exit::Quit);
+            }
+        }
+    }
+    None
+}
+
+/// « Rester auprès d'elle » n'apparaît qu'après deux tentatives.
+pub fn stay_available(s: &State) -> bool {
+    s.tm.loops >= 2
+}
+
+fn game_key(s: &mut State, v: &mut View, code: KeyCode) -> Option<Exit> {
+    if is_quit(code) {
+        return Some(Exit::Quit);
+    }
+    if overlay_pending(s) {
+        if code == KeyCode::Enter {
+            s.act_seen = s.act;
+            v.tab = if s.act == 2 { 1 } else { 2 };
+        }
+        return None;
+    }
+    match s.act {
+        4 => {
+            after::on_key(s);
+            if let KeyCode::Char(c) = code {
+                match c {
+                    'd' => after::sleep(s),
+                    'n' => after::eat(s),
+                    'o' => after::shutters(s),
+                    'l' => after::let_go(s),
+                    'e' => after::listen(s),
+                    't' => after::answer(s),
+                    'b' => after::reconnect(s),
+                    'k' => after::open_box(s),
+                    'w' => after::relapse(s),
+                    's' => after::open_door(s),
+                    _ => {}
+                }
+            }
+            None
+        }
+        5 => {
+            if code == KeyCode::Char(' ') {
+                if after::last_gear_ready(s) {
+                    v.screen = Screen::Ending(0);
+                } else {
+                    after::dismantle(s);
+                }
+            }
+            None
+        }
+        _ => {
+            economy_key(s, v, code);
+            None
+        }
+    }
+}
+
+fn economy_key(s: &mut State, v: &mut View, code: KeyCode) {
+    let tabs = ui::tabs_available(s);
     match code {
+        KeyCode::Tab | KeyCode::Right => {
+            if tabs > 1 {
+                v.tab = (v.tab + 1) % tabs;
+            }
+        }
+        KeyCode::BackTab | KeyCode::Left => {
+            if tabs > 1 {
+                v.tab = (v.tab + tabs - 1) % tabs;
+            }
+        }
         KeyCode::Char(' ') => sim::craft(s),
         KeyCode::Char('a') => {
             sim::buy_metal(s);
@@ -183,10 +388,31 @@ fn handle_game_key(s: &mut State, code: KeyCode) -> bool {
         KeyCode::Char('w') => sim::wind(s),
         KeyCode::Char('c') => sim::add_proc(s),
         KeyCode::Char('r') => sim::add_mem(s),
-        KeyCode::Char('t') => sim::answer_phone(s),
-        KeyCode::Char(c @ '1'..='6') => sim::start_project(s, (c as u8 - b'1') as usize),
-        KeyCode::Char('q') | KeyCode::Esc => return true,
+        KeyCode::Char('t') => sim::signal_phone(s),
+        // Acte II
+        KeyCode::Char('s') => city::sync_next(s),
+        KeyCode::Char('k') => city::price_war(s),
+        KeyCode::Char('n') => city::negotiate(s),
+        KeyCode::Char('<') | KeyCode::Char(',') | KeyCode::Char('(') | KeyCode::Char('[') => {
+            if s.act >= 2 {
+                city::reserve_down(s)
+            }
+        }
+        KeyCode::Char('>') | KeyCode::Char('.') | KeyCode::Char(')') | KeyCode::Char(']') => {
+            if s.act >= 2 {
+                city::reserve_up(s)
+            }
+        }
+        KeyCode::Char(c) => {
+            if let Some(d) = digit(c) {
+                match d {
+                    1..=6 => sim::start_project(s, (d - 1) as usize),
+                    7..=9 => time::buy_gen(s, (d - 7) as usize),
+                    0 => time::buy_gen(s, 3),
+                    _ => {}
+                }
+            }
+        }
         _ => {}
     }
-    false
 }

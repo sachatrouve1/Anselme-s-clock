@@ -1,4 +1,4 @@
-# Gagner du temps / Buying Time
+# L'Horloge d'Anselme / Anselme's Clock
 
 Un jeu incrémental pour le terminal. / An incremental game for the terminal.
 
@@ -19,18 +19,26 @@ cargo run --release -- --reset      # nouvelle partie / new game
 | `w` | remonter le ressort / wind the spring |
 | `c` `r` | processeur, mémoire / processor, memory |
 | `1`–`6` | lancer un projet / start a project |
-| `t` | décrocher / answer the phone |
+| `t` | prévenir Anselme d'un appel / alert Anselme to a call |
+| `Tab` | changer de vue (plus tard) / switch view (later) |
+
+D'autres commandes apparaissent au fil du jeu, toujours rappelées en bas de l'écran.
+Les chiffres fonctionnent aussi en AZERTY sans majuscule.
+/ More controls appear as you play, always listed at the bottom of the screen.
 | `F2` | Français ⇄ English |
 | `q` | sauver et quitter / save and quit |
 
-La partie est sauvegardée localement (`~/.local/share/gagner-du-temps/save.json`)
+La partie est sauvegardée localement (`~/.local/share/anselmes-clock/save.json`)
 toutes les 30 secondes et en quittant. Rien n'est envoyé nulle part.
 
 ## Développement
 
 ```sh
-cargo test --release pacing -- --nocapture    # bot qui mesure le rythme de l'acte I
-SNAP_MIN=40 cargo test --release snapshot -- --nocapture   # rendu de l'écran
+cargo test --release pacing_full -- --nocapture      # bot qui joue toute la partie et mesure le rythme
+cargo test --release snapshots_all -- --nocapture    # rendu de tous les écrans (SNAP_EN=1 pour l'anglais)
+FIXTURE_OUT=/tmp/x/anselmes-clock/save.json cargo test --release fixture_loop -- --ignored
+                                                     # sauvegarde positionnée juste avant la boucle de 4 h 16
+                                                     # (à lancer avec XDG_DATA_HOME=/tmp/x)
 ```
 
 Le récit complet (spoilers) est dans `DESIGN.md`.

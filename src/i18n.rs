@@ -88,11 +88,10 @@ pub fn money(l: Lang, n: f64) -> String {
     let body = if n.abs() >= 1e6 {
         num(l, n)
     } else if n.abs() >= 1000.0 {
+        // Au-delà de mille, les centimes n'apportent plus rien.
         let sep = l.t(' ', ',');
         let int = group_thousands(n.abs().floor() as u64, sep);
-        let cents = ((n.abs().fract()) * 100.0).floor() as u64;
-        let s = format!("{int}{}{cents:02}", l.t(',', '.'));
-        if n < 0.0 { format!("-{s}") } else { s }
+        if n < 0.0 { format!("-{int}") } else { int }
     } else {
         decimal(l, n, 2)
     };
