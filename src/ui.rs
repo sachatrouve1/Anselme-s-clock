@@ -210,7 +210,7 @@ fn draw_economy(f: &mut Frame, s: &State, v: &View) {
         }
     }
     draw_compute(f, s, c3);
-    draw_journal(f, s, journal);
+    draw_journal(f, s, journal, v.scroll);
     draw_help(f, s, help, tab);
 
     if s.act_seen < s.act && (s.act == 2 || s.act == 3) {
@@ -443,13 +443,13 @@ fn draw_compute(f: &mut Frame, s: &State, area: Rect) {
     );
 }
 
-fn draw_journal(f: &mut Frame, s: &State, area: Rect) {
+fn draw_journal(f: &mut Frame, s: &State, area: Rect, scroll: usize) {
     let l = s.lang;
     let inner_h = area.height.saturating_sub(2) as usize;
     let width = area.width.saturating_sub(4) as usize;
     let mut lines: Vec<Line> = Vec::new();
-    // Les plus récentes en haut.
-    for e in s.log.iter().rev() {
+    // Les plus récentes en haut ; `scroll` saute les plus récentes.
+    for e in s.log.iter().rev().skip(scroll) {
         if lines.len() >= inner_h {
             break;
         }
@@ -482,7 +482,30 @@ fn draw_journal(f: &mut Frame, s: &State, area: Rect) {
             }
         }
     }
-    f.render_widget(Paragraph::new(lines).block(panel(l.t("Journal", "Log"))), area);
+    let title = if scroll == 0 {
+        l.t("Journal", "Log").to_string()
+    } else {
+        format!(
+            "{} · {} {}/{} · [{}] {}",
+            l.t("Journal", "Log"),
+            l.t("plus ancien", "older"),
+            scroll,
+            s.log.len(),
+            l.t("Fin", "End"),
+            l.t("revenir au présent", "back to now"),
+        )
+    };
+    let mut block = panel(&title);
+    if s.log.len() > inner_h {
+        block = block.title_bottom(
+            Line::from(Span::styled(
+                l.t(" [PgPréc/PgSuiv] défiler · [Début/Fin] ", " [PgUp/PgDn] scroll · [Home/End] "),
+                Style::new().fg(DIM),
+            ))
+            .right_aligned(),
+        );
+    }
+    f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
@@ -901,7 +924,7 @@ fn draw_act4(f: &mut Frame, s: &State, v: &View) {
     )));
     f.render_widget(Paragraph::new(g).wrap(Wrap { trim: false }).block(panel(l.t("Gestes", "Gestures"))), c2);
 
-    draw_journal(f, s, journal);
+    draw_journal(f, s, journal, v.scroll);
     let mut hk = key_spans("F2", "English / Français", true);
     hk.extend(key_spans("q", l.t("sauver et quitter", "save and quit"), true));
     f.render_widget(Paragraph::new(Line::from(hk)), help);
@@ -944,7 +967,7 @@ fn draw_act5(f: &mut Frame, s: &State, v: &View) {
         lines.push(Line::from(l.t("Lise vous aide.", "Lise is helping you.")).fg(DIM).centered());
     }
     f.render_widget(Paragraph::new(lines).block(panel(l.t("La Grande Horloge", "The Great Clock"))), body);
-    draw_journal(f, s, journal);
+    draw_journal(f, s, journal, v.scroll);
     f.render_widget(Paragraph::new(Line::from(key_spans("F2", "English / Français", true))), help);
 }
 
@@ -1045,5 +1068,22 @@ pub mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn journal_scroll() {
+        let mut s = State::default();
+        s.intro_done = true;
+        for i in 0..40 {
+            s.log(LogKind::Info, format!("ligne {i}"), format!("line {i}"));
+        }
+        let mut v = View { screen: Screen::Game, tab: 0, blink: false, scroll: 0, seen_count: 0 };
+        let bottom = render(&s, &v, 120, 40);
+        assert!(bottom.contains("ligne 39") && !bottom.contains("plus ancien"));
+        v.scroll = 30;
+        let up = render(&s, &v, 120, 40);
+        assert!(up.contains("ligne 9") && !up.contains("ligne 39"));
+        assert!(up.contains("plus ancien 30/40"));
+        assert!(up.contains("[PgPréc/PgSuiv] défiler"));
     }
 }

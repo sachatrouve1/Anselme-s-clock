@@ -38,6 +38,10 @@ pub struct View {
     /// Onglet affiché aux actes II et III : 0 atelier, 1 ville, 2 temps.
     pub tab: usize,
     pub blink: bool,
+    /// Défilement du journal, en entrées depuis la plus récente (0 = en bas de l'histoire).
+    pub scroll: usize,
+    /// `log_count` au dernier affichage, pour ne pas bouger quand de nouvelles lignes arrivent.
+    pub seen_count: u64,
 }
 
 enum Exit {
@@ -87,7 +91,7 @@ fn main() -> std::io::Result<()> {
     let screen = initial_screen(&state, lang_arg.is_some());
 
     let mut terminal = ratatui::init();
-    let mut view = View { screen, tab: 0, blink: false };
+    let mut view = View { screen, tab: 0, blink: false, scroll: 0, seen_count: state.log_count };
     let result = run(&mut terminal, &mut state, &mut view);
     ratatui::restore();
     save::store(&state)?;
@@ -130,6 +134,12 @@ fn run(terminal: &mut DefaultTerminal, s: &mut State, v: &mut View) -> std::io::
 
     loop {
         v.blink = (started.elapsed().as_millis() / 500) % 2 == 0;
+        // Si l'on remonte dans le journal, la vue reste sur les mêmes lignes.
+        if v.scroll > 0 {
+            v.scroll += (s.log_count - v.seen_count) as usize;
+        }
+        v.seen_count = s.log_count;
+        v.scroll = v.scroll.min(s.log.len().saturating_sub(1));
         terminal.draw(|f| ui::draw(f, s, v))?;
 
         let timeout = tick.saturating_sub(last_tick.elapsed());
@@ -314,6 +324,27 @@ pub fn stay_available(s: &State) -> bool {
 fn game_key(s: &mut State, v: &mut View, code: KeyCode) -> Option<Exit> {
     if is_quit(code) {
         return Some(Exit::Quit);
+    }
+    // Défilement du journal, à tous les actes.
+    let max = s.log.len().saturating_sub(1);
+    match code {
+        KeyCode::PageUp => {
+            v.scroll = (v.scroll + 5).min(max);
+            return None;
+        }
+        KeyCode::PageDown => {
+            v.scroll = v.scroll.saturating_sub(5);
+            return None;
+        }
+        KeyCode::Home => {
+            v.scroll = max;
+            return None;
+        }
+        KeyCode::End => {
+            v.scroll = 0;
+            return None;
+        }
+        _ => {}
     }
     if overlay_pending(s) {
         if code == KeyCode::Enter {

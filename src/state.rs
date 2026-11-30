@@ -221,6 +221,8 @@ pub struct State {
     pub sales_ema: f64,
 
     pub log: Vec<LogEntry>,
+    /// Nombre total d'entrées jamais écrites (sert à garder la position du défilement).
+    pub log_count: u64,
 }
 
 impl Default for State {
@@ -282,11 +284,14 @@ impl Default for State {
             prod_ema: 0.0,
             sales_ema: 0.0,
             log: Vec::new(),
+            log_count: 0,
         }
     }
 }
 
 pub const DAY_SECS: f64 = 86_400.0;
+/// Entrées du journal conservées (toute une partie y tient largement).
+pub const LOG_CAP: usize = 3000;
 
 impl State {
     pub fn has(&self, id: &str) -> bool {
@@ -335,8 +340,9 @@ impl State {
     pub fn log(&mut self, kind: LogKind, fr: impl Into<String>, en: impl Into<String>) {
         let day = self.day();
         self.log.push(LogEntry { day, fr: fr.into(), en: en.into(), kind });
-        if self.log.len() > 300 {
-            self.log.drain(0..self.log.len() - 300);
+        self.log_count += 1;
+        if self.log.len() > LOG_CAP {
+            self.log.drain(0..self.log.len() - LOG_CAP);
         }
     }
 

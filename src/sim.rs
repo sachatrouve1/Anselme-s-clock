@@ -672,7 +672,7 @@ mod snapshots {
     }
 
     fn show(s: &State, screen: Screen, tab: usize, label: &str) {
-        let v = View { screen, tab, blink: true };
+        let v = View { screen, tab, blink: true, scroll: 0, seen_count: 0 };
         println!("===== {label} =====\n{}", crate::ui::tests::render(s, &v, 130, 40));
     }
 
