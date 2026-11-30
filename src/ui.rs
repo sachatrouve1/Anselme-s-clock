@@ -499,7 +499,7 @@ fn draw_journal(f: &mut Frame, s: &State, area: Rect, scroll: usize) {
     if s.log.len() > inner_h {
         block = block.title_bottom(
             Line::from(Span::styled(
-                l.t(" [PgPréc/PgSuiv] défiler · [Début/Fin] ", " [PgUp/PgDn] scroll · [Home/End] "),
+                l.t(" [J/K PgPréc/PgSuiv] défiler · [Début/Fin] ", " [J/K PgUp/PgDn] scroll · [Home/End] "),
                 Style::new().fg(DIM),
             ))
             .right_aligned(),
@@ -1084,6 +1084,6 @@ pub mod tests {
         let up = render(&s, &v, 120, 40);
         assert!(up.contains("ligne 9") && !up.contains("ligne 39"));
         assert!(up.contains("plus ancien 30/40"));
-        assert!(up.contains("[PgPréc/PgSuiv] défiler"));
+        assert!(up.contains("[J/K PgPréc/PgSuiv] défiler"));
     }
 }

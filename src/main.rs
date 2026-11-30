@@ -336,6 +336,16 @@ fn game_key(s: &mut State, v: &mut View, code: KeyCode) -> Option<Exit> {
             v.scroll = v.scroll.saturating_sub(5);
             return None;
         }
+        // Comme vim : J descend (vers le passé), K remonte (vers le présent).
+        // Majuscules, car `k` minuscule est déjà une action.
+        KeyCode::Char('J') => {
+            v.scroll = (v.scroll + 1).min(max);
+            return None;
+        }
+        KeyCode::Char('K') => {
+            v.scroll = v.scroll.saturating_sub(1);
+            return None;
+        }
         KeyCode::Home => {
             v.scroll = max;
             return None;
